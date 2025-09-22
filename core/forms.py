@@ -11,7 +11,13 @@ class UserRegisterForm(forms.ModelForm):
         fields = ['username', 'email', 'password']
 
 
+from .models import Driver, VehicleDocument, BusRoute
+
 class DriverRegisterForm(forms.ModelForm):
+    vehicle_documents = forms.FileField(widget=forms.ClearableFileInput(attrs={'multiple': True}), required=False)
+    seat_count = forms.IntegerField(min_value=1, max_value=100, initial=25)
+    route = forms.ModelChoiceField(queryset=BusRoute.objects.all(), required=False, help_text="Select a route assigned by admin.")
+
     class Meta:
         model = Driver
-        fields = ['phone_number', 'vehicle_number']
+        fields = ['phone', 'vehicle_number', 'seat_count', 'route']

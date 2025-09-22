@@ -1,18 +1,38 @@
 from django.db import models
 from django.contrib.auth.models import User
 
+# New Stop model (moved after imports)
+class Stop(models.Model):
+    name = models.CharField(max_length=100)
+    latitude = models.FloatField()
+    longitude = models.FloatField()
+
+    def __str__(self):
+        return self.name
+
 
 class Driver(models.Model):
     user = models.OneToOneField(
         User, on_delete=models.CASCADE, related_name='driver_profile')
     phone = models.CharField(max_length=15)
     vehicle_number = models.CharField(max_length=20)
+    seat_count = models.PositiveIntegerField(default=25)
+    route = models.ForeignKey('BusRoute', on_delete=models.SET_NULL, null=True, blank=True, related_name='drivers')
     verified = models.BooleanField(default=False)
     current_lat = models.FloatField(null=True, blank=True)
     current_lng = models.FloatField(null=True, blank=True)
 
     def __str__(self):
         return self.user.username
+
+
+class VehicleDocument(models.Model):
+    driver = models.ForeignKey(Driver, on_delete=models.CASCADE, related_name='vehicle_documents')
+    document = models.FileField(upload_to='vehicle_documents/')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.driver.user.username} - {self.document.name}"
 
 
 class Bus(models.Model):
@@ -44,18 +64,27 @@ class Seat(models.Model):
 
 class BusRoute(models.Model):
     name = models.CharField(max_length=100)
-    bus = models.OneToOneField(Bus, on_delete=models.CASCADE, related_name='route', null=True, blank=True)
-    driver = models.ForeignKey(
-        Driver, on_delete=models.CASCADE, related_name='routes')
-    stops = models.TextField(
-        help_text='Comma-separated stops (e.g., "Stop1,Stop2,Stop3")')
+    stops = models.ManyToManyField('Stop', through='BusRouteStop', related_name='routes')
     is_active = models.BooleanField(default=False)
 
     def get_stops_list(self):
-        return [stop.strip() for stop in self.stops.split(",")]
+        return [brs.stop for brs in self.busroutestop_set.order_by('order')]
 
     def __str__(self):
         return self.name
+
+# Through model for ordered stops in a route
+class BusRouteStop(models.Model):
+    busroute = models.ForeignKey(BusRoute, on_delete=models.CASCADE)
+    stop = models.ForeignKey(Stop, on_delete=models.CASCADE)
+    order = models.PositiveIntegerField()
+
+    class Meta:
+        unique_together = ('busroute', 'stop')
+        ordering = ['order']
+
+    def __str__(self):
+        return f"{self.busroute.name} - {self.order+1}. {self.stop.name}"
 
 
 class Bookmark(models.Model):

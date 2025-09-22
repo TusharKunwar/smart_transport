@@ -12,15 +12,15 @@
             </div>
             <p id="trackingStatus" class="mt-4"></p>
             <h3 class="text-lg font-semibold mt-6 mb-2">Seat Arrangement ({{ bus.total_seats }} seats)</h3>
-            <div id="seatGrid" class="grid gap-2" style="grid-template-columns: repeat(5, 40px); max-width: 220px;">
-                {% for seat, col in seat_grid_columns %}
-                    {% if forloop.counter0|divisibleby:4 and forloop.counter0 < last_row_start %}
-                        <div style="grid-column: 1 / span 5; height: 5px;"></div>
-                    {% endif %}
-                    <button class="seat-btn {% if seat.is_available %}bg-green-400{% else %}bg-red-500{% endif %} text-white rounded w-10 h-10 focus:outline-none" 
-                        data-seat-id="{{ seat.id }}" 
-                        style="grid-column: {{ col }};"
-                        >{{ seat.seat_number }}</button>
+            <div id="seatGrid" class="flex flex-col gap-2" style="max-width: 240px;">
+                {% for row in seat_rows %}
+                    <div class="flex gap-2 justify-center">
+                        {% for seat in row %}
+                            <button class="seat-btn {% if seat.is_available %}bg-green-400{% else %}bg-red-500{% endif %} text-white rounded w-10 h-10 focus:outline-none" 
+                                data-seat-id="{{ seat.id }}"
+                                >{{ seat.seat_number }}</button>
+                        {% endfor %}
+                    </div>
                 {% endfor %}
             </div>
             <div class="text-sm text-gray-600 mt-2">Click a seat to toggle availability (green = available, red = occupied).</div>

@@ -25,17 +25,17 @@
     </div>
     <div class="mt-6">
         <h3 class="text-lg font-semibold mb-2">Seat Arrangement ({{ bus.total_seats }} seats)</h3>
-        <div id="seatGrid" class="grid gap-2" style="grid-template-columns: repeat(5, 40px); max-width: 220px;">
-            {% for seat, col in seat_grid_columns %}
-                {% if forloop.counter0|divisibleby:4 and forloop.counter0 < last_row_start %}
-                    <div style="grid-column: 1 / span 5; height: 5px;"></div>
-                {% endif %}
-                <button class="seat-btn {% if seat.is_available %}bg-green-400{% else %}bg-red-500{% endif %} text-white rounded w-10 h-10 focus:outline-none cursor-default" 
-                    data-seat-id="{{ seat.id }}" 
-                    style="grid-column: {{ col }};"
-                    disabled
-                    title="Seat {{ seat.seat_number }} - {% if seat.is_available %}Available{% else %}Occupied{% endif %}"
-                    >{{ seat.seat_number }}</button>
+        <div id="seatGrid" class="flex flex-col gap-2" style="max-width: 240px;">
+            {% for row in seat_rows %}
+                <div class="flex gap-2 justify-center">
+                    {% for seat in row %}
+                        <button class="seat-btn {% if seat.is_available %}bg-green-400{% else %}bg-red-500{% endif %} text-white rounded w-10 h-10 focus:outline-none cursor-default" 
+                            data-seat-id="{{ seat.id }}" 
+                            disabled
+                            title="Seat {{ seat.seat_number }} - {% if seat.is_available %}Available{% else %}Occupied{% endif %}"
+                            >{{ seat.seat_number }}</button>
+                    {% endfor %}
+                </div>
             {% endfor %}
         </div>
         <div class="text-sm text-gray-600 mt-2">Green = available, Red = occupied. (Read-only for passengers)</div>
@@ -50,8 +50,10 @@
                 <textarea id="pickupStop" class="p-2 border rounded w-96" rows="2">{{ default_pickup }}</textarea>
                 <div class="mt-2">
                     <input id="pickupMsg" placeholder="Optional message" class="p-2 border rounded w-64" />
+                    <button id="getMyLocation" class="bg-blue-500 text-white p-2 rounded ml-2">Get My Location</button>
                     <button id="sendPickup" class="bg-green-500 text-white p-2 rounded ml-2">Send</button>
                 </div>
+                <div id="myLocationInfo" class="mt-2 text-sm text-gray-600"></div>
             </div>
 
             <!-- Toast container -->
@@ -80,6 +82,20 @@
         }).addTo(map);
         let marker = null;
         let locationReceived = false;
+        
+        // Add click event to get coordinates from map clicks
+        map.on('click', function(e) {
+            const lat = e.latlng.lat;
+            const lng = e.latlng.lng;
+            console.log('Clicked coordinates:', lat, lng);
+            
+            // You can use these coordinates for various purposes:
+            // - Set pickup location
+            // - Send to server
+            // - Display in UI
+            alert(`Coordinates: ${lat.toFixed(6)}, ${lng.toFixed(6)}`);
+        });
+        
         socket.onmessage = function(event){
             const data = JSON.parse(event.data);
             if (data.lat && data.lng) {
@@ -138,6 +154,60 @@
         container.appendChild(el);
         setTimeout(()=>{ el.style.opacity = '0'; setTimeout(()=>el.remove(),400); }, 3000);
     }
+
+    // Get user's current location
+    document.getElementById('getMyLocation').addEventListener('click', function(){
+        const btn = this;
+        const locationInfo = document.getElementById('myLocationInfo');
+        btn.disabled = true;
+        btn.innerText = 'Getting Location...';
+        
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(function(position) {
+                const lat = position.coords.latitude;
+                const lng = position.coords.longitude;
+                const accuracy = position.coords.accuracy;
+                
+                locationInfo.innerHTML = `Your location: ${lat.toFixed(6)}, ${lng.toFixed(6)} (accuracy: ${Math.round(accuracy)}m)`;
+                
+                // Add a marker for user's location
+                const userMarker = L.marker([lat, lng], {color: 'blue'}).addTo(map);
+                userMarker.bindPopup('Your Location').openPopup();
+                
+                // Center map on user location
+                map.setView([lat, lng], 15);
+                
+                btn.disabled = false;
+                btn.innerText = 'Get My Location';
+                showToast('Location found!', 'success');
+            }, function(error) {
+                let errorMsg = 'Location error: ';
+                switch(error.code) {
+                    case error.PERMISSION_DENIED:
+                        errorMsg += 'Permission denied';
+                        break;
+                    case error.POSITION_UNAVAILABLE:
+                        errorMsg += 'Position unavailable';
+                        break;
+                    case error.TIMEOUT:
+                        errorMsg += 'Request timeout';
+                        break;
+                    default:
+                        errorMsg += 'Unknown error';
+                        break;
+                }
+                locationInfo.innerText = errorMsg;
+                btn.disabled = false;
+                btn.innerText = 'Get My Location';
+                showToast(errorMsg, 'error');
+            }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 300000 });
+        } else {
+            locationInfo.innerText = 'Geolocation not supported by this browser';
+            btn.disabled = false;
+            btn.innerText = 'Get My Location';
+            showToast('Geolocation not supported', 'error');
+        }
+    });
 
     document.getElementById('sendPickup').addEventListener('click', function(){
         const stop = document.getElementById('pickupStop').value.trim();

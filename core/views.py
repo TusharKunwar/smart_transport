@@ -1,19 +1,27 @@
 def driver_register(request):
+    from .models import Driver, VehicleDocument, BusRoute
     if request.method == 'POST':
         username = request.POST.get('username')
         password = request.POST.get('password')
         email = request.POST.get('email')
+        phone = request.POST.get('phone')
+        vehicle_number = request.POST.get('vehicle_number')
+        seat_count = request.POST.get('seat_count')
+        route_id = request.POST.get('route')
+        files = request.FILES.getlist('vehicle_documents')
         if User.objects.filter(username=username).exists():
             messages.error(request, 'Username already exists.')
             return redirect('driver_register')
         user = User.objects.create_user(
             username=username, password=password, email=email)
-        # Create Driver profile for this user
-        from .models import Driver
-        Driver.objects.create(user=user)
-        messages.success(request, 'Driver registration successful.')
+        route = BusRoute.objects.filter(id=route_id).first() if route_id else None
+        driver = Driver.objects.create(user=user, phone=phone, vehicle_number=vehicle_number, seat_count=seat_count or 25, route=route)
+        for f in files:
+            VehicleDocument.objects.create(driver=driver, document=f)
+        messages.success(request, 'Driver registration successful. Awaiting admin verification.')
         return redirect('driver_login')
-    return render(request, 'registration/driver_register.html')
+    routes = BusRoute.objects.all()
+    return render(request, 'registration/driver_register.html', {'routes': routes})
 from django.views.decorators.csrf import csrf_exempt
 import json
 import logging
@@ -24,7 +32,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.contrib.auth.models import User
 from django.db import models
-from .models import BusRoute, Driver, Bus, Seat
+from .models import BusRoute, Driver, Bus, Seat, Stop
 from .models import Bookmark, PickupRequest, Message
 from django.views.decorators.http import require_POST
 from asgiref.sync import async_to_sync
@@ -36,10 +44,16 @@ logger = logging.getLogger(__name__)
 def homepage(request):
     # Collect stops from all bus routes
     stops = set()
-    routes = BusRoute.objects.filter(is_active=True, bus__isnull=False)
+    routes = BusRoute.objects.filter(is_active=True, drivers__buses__isnull=False).distinct()
     for route in routes:
-        stops.update(route.get_stops_list())
+        # Get stop names, not Stop objects
+        stop_names = [stop.name for stop in route.get_stops_list()]
+        stops.update(stop_names)
     stops = sorted(list(stops))
+    
+    # If no stops from routes, get all stops from database
+    if not stops:
+        stops = [stop.name for stop in Stop.objects.all().order_by('name')]
 
     buses_info = []
     pickup = request.GET.get('pickup', '').strip().lower() if 'pickup' in request.GET else ''
@@ -47,7 +61,7 @@ def homepage(request):
     matching_routes = []
     if pickup and destination:
         for route in routes:
-            stops_list = [stop.strip().lower() for stop in route.get_stops_list()]
+            stops_list = [stop.name.strip().lower() for stop in route.get_stops_list()]
             if pickup in stops_list and destination in stops_list:
                 matching_routes.append(route)
 
@@ -63,15 +77,22 @@ def homepage(request):
             return R * c
 
         def get_stop_coords(stop_name):
-            stop_coords = {
-                'kathmandu': (27.7172, 85.3240),
-                'lalitpur': (27.6644, 85.3188),
-                'bhaktapur': (27.6710, 85.4298),
-            }
-            return stop_coords.get(stop_name.lower())
+            # Try to find the stop in the database first
+            try:
+                stop = Stop.objects.get(name__iexact=stop_name)
+                return (stop.latitude, stop.longitude)
+            except Stop.DoesNotExist:
+                # Fallback to hardcoded coordinates for common places
+                stop_coords = {
+                    'kathmandu': (27.7172, 85.3240),
+                    'lalitpur': (27.6644, 85.3188),
+                    'bhaktapur': (27.6710, 85.4298),
+                }
+                return stop_coords.get(stop_name.lower())
 
         for route in matching_routes:
-            bus = route.bus
+            # Get the first bus from drivers on this route
+            bus = Bus.objects.filter(driver__route=route).first()
             available_seats = bus.seats.filter(is_available=True).count() if bus else 0
             eta = None
             bus_lat = getattr(bus, 'current_lat', None)
@@ -128,30 +149,52 @@ def driver_dashboard(request):
     if not hasattr(request.user, 'driver_profile'):
         return redirect('homepage')
     driver = request.user.driver_profile
-    route = driver.routes.first()
+    route = driver.route
     bus = None
     seats = []
     last_row_start = None
     seat_grid_columns = []
     if route:
-        if request.method == 'POST' and not route.bus:
+        # Get the bus for this driver
+        bus = Bus.objects.filter(driver=driver).first()
+        if request.method == 'POST' and not bus:
             # Create bus and seats
             total_seats = int(request.POST.get('total_seats', 25))
             number_plate = request.POST.get('number_plate')
             bus = Bus.objects.create(number_plate=number_plate, total_seats=total_seats, driver=driver)
-            route.bus = bus
-            route.save()
             bus.create_seats()
-        if route.bus:
-            bus = route.bus
+        if bus:
             bus.create_seats()
             seats = list(bus.seats.order_by('seat_number').all())
-            last_row_start = bus.total_seats - 5 if bus.total_seats >= 5 else 0
-            for idx, seat in enumerate(seats):
-                if idx < last_row_start:
-                    seat_grid_columns.append((seat, (idx % 4) + 1))
-                else:
-                    seat_grid_columns.append((seat, idx - last_row_start + 1))
+            # Realistic seat arrangement logic
+            seat_grid_columns = []
+            # Example: 4 rows, door at col 2, last row 5 seats (2 left, 1 middle, 2 right)
+            # For demo: 4 rows of 4, then last row of 5
+            rows = []
+            n = len(seats)
+            if n >= 9:
+                # 3 rows of 4 (left: 2, aisle, right: 2), then last row of 5
+                for r in range(3):
+                    row = []
+                    for c in range(4):
+                        idx = r*4 + c
+                        if idx < n-5:
+                            row.append(seats[idx])
+                    rows.append(row)
+                # Last row
+                last_row = []
+                for i in range(n-5, n):
+                    last_row.append(seats[i])
+                rows.append(last_row)
+            else:
+                # fallback: single row
+                rows = [seats]
+            # Flatten for template: (seat, row_idx, col_idx)
+            seat_grid_columns = []
+            for row_idx, row in enumerate(rows):
+                for col_idx, seat in enumerate(row):
+                    seat_grid_columns.append((seat, row_idx, col_idx))
+            last_row_start = n-5 if n >= 9 else 0
     context = {
         'driver': driver,
         'route': route,
@@ -160,6 +203,7 @@ def driver_dashboard(request):
         'last_row_start': last_row_start,
         'seat_grid_columns': seat_grid_columns,
     }
+    context['seat_rows'] = rows if route and bus else []
     return render(request, 'driver/dashboard.html', context)
 
 
@@ -225,13 +269,28 @@ def track_bus(request, bus_id):
     from .models import Bus
     bus = Bus.objects.filter(id=bus_id).first()
     seats = list(bus.seats.order_by('seat_number').all()) if bus else []
-    last_row_start = bus.total_seats - 5 if bus and bus.total_seats >= 5 else 0
+    # Realistic seat arrangement logic (same as above)
     seat_grid_columns = []
-    for idx, seat in enumerate(seats):
-        if idx < last_row_start:
-            seat_grid_columns.append((seat, (idx % 4) + 1))
-        else:
-            seat_grid_columns.append((seat, idx - last_row_start + 1))
+    rows = []
+    n = len(seats)
+    if n >= 9:
+        for r in range(3):
+            row = []
+            for c in range(4):
+                idx = r*4 + c
+                if idx < n-5:
+                    row.append(seats[idx])
+            rows.append(row)
+        last_row = []
+        for i in range(n-5, n):
+            last_row.append(seats[i])
+        rows.append(last_row)
+    else:
+        rows = [seats]
+    for row_idx, row in enumerate(rows):
+        for col_idx, seat in enumerate(row):
+            seat_grid_columns.append((seat, row_idx, col_idx))
+    last_row_start = n-5 if n >= 9 else 0
     # Determine if the current user has bookmarked this bus
     is_bookmarked = False
     if request.user.is_authenticated:
@@ -251,6 +310,7 @@ def track_bus(request, bus_id):
         'seats': seats,
         'last_row_start': last_row_start,
         'seat_grid_columns': seat_grid_columns,
+        'seat_rows': rows,
         'is_bookmarked': is_bookmarked,
         'chat_room': chat_room,
         'default_pickup': default_pickup,
@@ -379,6 +439,15 @@ def logout_view(request):
     except Exception:
         pass
     return redirect('homepage')
+
+
+def stops_list(request):
+    """Display all bus stops with their coordinates for reference."""
+    stops = Stop.objects.all().order_by('name')
+    context = {
+        'stops': stops,
+    }
+    return render(request, 'user/stops_list.html', context)
 
 
 @login_required

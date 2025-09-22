@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block content %}
     <h2 class="text-xl font-semibold mb-4">Driver Registration</h2>
-    <form method="post" class="bg-white p-4 rounded shadow">
+    <form method="post" enctype="multipart/form-data" class="bg-white p-4 rounded shadow">
         {% csrf_token %}
         <label class="block mb-2">Username:
             <input type="text" name="username" class="p-2 border rounded w-full" required>
@@ -17,6 +17,20 @@
         </label>
         <label class="block mb-2">Vehicle Number:
             <input type="text" name="vehicle_number" class="p-2 border rounded w-full" required>
+        </label>
+        <label class="block mb-2">Number of Seats:
+            <input type="number" name="seat_count" class="p-2 border rounded w-full" min="1" max="100" value="25" required>
+        </label>
+        <label class="block mb-2">Route:
+            <select name="route" class="p-2 border rounded w-full">
+                <option value="">-- Select Route --</option>
+                {% for route in routes %}
+                    <option value="{{ route.id }}">{{ route.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="block mb-2">Vehicle Documents (multiple allowed):
+            <input type="file" name="vehicle_documents" class="p-2 border rounded w-full" multiple required>
         </label>
         <button type="submit" class="bg-blue-500 text-white p-2 rounded">Register</button>
     </form>
